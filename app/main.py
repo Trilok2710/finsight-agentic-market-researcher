@@ -1,13 +1,18 @@
 from datetime import datetime, timezone
+import json
+import os
 from urllib.request import urlopen
+from urllib.request import Request
 from xml.etree import ElementTree
 from urllib.parse import quote_plus
 
 import yfinance as yf
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Finsight", version="0.1.0", description="Educational stock research briefs with explicit source notes.")
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])
 
 
 class ResearchRequest(BaseModel):
@@ -50,7 +55,7 @@ def research(request: ResearchRequest):
                     for item in root.findall("./channel/item")[:8]]
     except Exception as exc:
         articles = [{"error": f"News feed unavailable: {exc}"}]
-    return {
+    result = {
         "ticker": ticker,
         "question": request.question,
         "as_of_utc": datetime.now(timezone.utc).isoformat(),
@@ -62,3 +67,22 @@ def research(request: ResearchRequest):
         ],
         "risks": ["Market data may be delayed, incomplete, or unavailable. Verify figures with primary sources.", "News headlines are not a validated sentiment score.", "For educational research only; not investment advice."],
     }
+    api_key = os.getenv("OPENAI_API_KEY")
+    if api_key:
+        evidence = json.dumps(result["sections"], ensure_ascii=False)
+        body = json.dumps({"model": os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), "input": [
+            {"role": "system", "content": "You are a cautious market research assistant. Use only the supplied evidence. State uncertainty, cite source names in prose, and do not give buy/sell advice."},
+            {"role": "user", "content": f"Question: {request.question}\nTicker: {ticker}\nEvidence: {evidence}"}
+        ]}).encode()
+        req = Request("https://api.openai.com/v1/responses", data=body, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+        try:
+            with urlopen(req, timeout=30) as response:
+                ai = json.loads(response.read())
+            result["ai_summary"] = "\n".join(x.get("text", "") for item in ai.get("output", []) for x in item.get("content", []) if x.get("type") == "output_text")
+            result["ai_model"] = ai.get("model")
+        except Exception as exc:
+            result["ai_error"] = f"AI summary unavailable: {exc}"
+    else:
+        result["ai_summary"] = None
+        result["ai_note"] = "Set OPENAI_API_KEY to enable an evidence-grounded AI summary."
+    return result

@@ -1,0 +1,10 @@
+import React, {useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import './style.css';
+
+function App(){
+  const [ticker,setTicker]=useState('MSFT'),[question,setQuestion]=useState('Summarize recent price movement, fundamentals, and key risks.'),[data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  async function run(e){e.preventDefault();setBusy(true);setError('');setData(null);try{const r=await fetch('http://localhost:8000/api/research',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker,question})});const d=await r.json();if(!r.ok)throw Error(d.detail||'Request failed');setData(d)}catch(err){setError(err.message)}finally{setBusy(false)}}
+  return <main><header><span className="mark">F</span><div><h1>Finsight</h1><p>Evidence-first market research</p></div></header><form onSubmit={run}><label>Stock ticker<input value={ticker} onChange={e=>setTicker(e.target.value)} maxLength="12" required/></label><label>Research question<textarea value={question} onChange={e=>setQuestion(e.target.value)} rows="2"/></label><button disabled={busy}>{busy?'Gathering sources…':'Create research brief'}</button></form>{error&&<p className="error">{error}</p>}{data&&<section><small>As of {data.as_of_utc}</small><h2>{data.ticker} research</h2><p>{data.summary}</p>{data.ai_summary&&<article><h3>AI analysis</h3><p>{data.ai_summary}</p></article>}{data.ai_note&&<p className="note">{data.ai_note}</p>}{data.sections.map(s=><article key={s.title}><h3>{s.title}</h3>{Array.isArray(s.findings)?<ul>{s.findings.map((x,i)=><li key={i}>{typeof x==='string'?x:<><a href={x.url} target="_blank" rel="noreferrer">{x.title}</a> · {x.source} · {x.published}</>}</li>)}</ul>:<dl>{Object.entries(s.findings).map(([k,v])=><React.Fragment key={k}><dt>{k.replaceAll('_',' ')}</dt><dd>{v??'Not available'}</dd></React.Fragment>)}</dl>}<small>Source: {s.source}</small></article>)}<aside>Educational research only, not investment advice. Verify all data with primary sources.</aside></section>}</main>
+}
+createRoot(document.getElementById('root')).render(<App/>);
