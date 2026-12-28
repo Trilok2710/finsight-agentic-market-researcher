@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
+from urllib.request import urlopen
+from xml.etree import ElementTree
 from urllib.parse import quote_plus
 
-import feedparser
 import yfinance as yf
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -40,9 +41,15 @@ def research(request: ResearchRequest):
         raise HTTPException(status_code=502, detail=f"Market data unavailable for {ticker}: {exc}")
 
     query = quote_plus(f"{ticker} stock")
-    feed = feedparser.parse(f"https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en")
-    articles = [{"title": e.get("title", ""), "url": e.get("link", ""), "published": e.get("published", ""), "source": e.get("source", {}).get("title", "Google News")}
-                for e in feed.entries[:8]]
+    try:
+        with urlopen(f"https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en", timeout=12) as response:
+            root = ElementTree.fromstring(response.read())
+        articles = [{"title": item.findtext("title", ""), "url": item.findtext("link", ""),
+                     "published": item.findtext("pubDate", ""),
+                     "source": (item.find("source").text if item.find("source") is not None else "Google News")}
+                    for item in root.findall("./channel/item")[:8]]
+    except Exception as exc:
+        articles = [{"error": f"News feed unavailable: {exc}"}]
     return {
         "ticker": ticker,
         "question": request.question,
